@@ -6,3 +6,7 @@ __pycache__/
 env/
 dist/
 build/
+
+# Broker credentials — never commit real ones. Only *.env.example templates.
+*.env
+!*.env.example
