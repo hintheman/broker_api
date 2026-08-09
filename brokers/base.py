@@ -64,6 +64,7 @@ class OptionContract:
     volume: Optional[int] = None
     open_interest: Optional[int] = None
     delta: Optional[float] = None
+    gamma: Optional[float] = None
     implied_volatility: Optional[float] = None
     raw: dict = field(default_factory=dict, repr=False)
 

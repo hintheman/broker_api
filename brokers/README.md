@@ -1,4 +1,4 @@
-# Shared Broker Library
+# Shared Broker Library (`broker_api → brokers → {schwab | tradier | etrade | tradestation}`)
 
 A common interface so bots integrate against **one** abstraction instead of each
 broker's quirks. Bots depend on `BrokerClient` and get a concrete broker from
@@ -6,12 +6,18 @@ broker's quirks. Bots depend on `BrokerClient` and get a concrete broker from
 
 ```
 brokers/
-  base.py       # BrokerClient (ABC) + normalized models (Quote, OptionContract, Order…)
-  config.py     # safe env loading (real *.env gitignored, *.env.example committed)
-  http.py       # shared requests session with retry/backoff (GET-only retries)
-  factory.py    # register(name, ctor) / get_broker(name) / available()
-  tradier.py    # ✅ implemented (equities + options, sandbox paper + live)
-  *.env.example # credential templates — copy to *.env (gitignored) and fill in
+  base.py        # BrokerClient (ABC) + normalized models (Quote, OptionContract, Order, Position, Account)
+  config.py      # safe env loading (real *.env gitignored, *.env.example committed, values EMPTY in public)
+  http.py        # shared requests session with retry/backoff (GET-only retries)
+  factory.py     # register(name, ctor) / get_broker(name) / available()
+  tradier/       # ✅ implemented
+    client.py            # TradierBroker
+    tradier.env.example
+    examples/            # runnable samples
+      quote.py  option_chain.py  bars.py  gamma.py
+  schwab/        # placeholder — prod lives private in tastydaytraders/home/schwab_broker
+  etrade/        # placeholder
+  tradestation/  # placeholder — API key pending approval (only futures-capable broker)
 ```
 
 ## Using it from a bot
@@ -19,53 +25,65 @@ brokers/
 ```python
 from brokers import get_broker
 
-broker = get_broker("tradier", environment="sandbox")   # or "production"
-q = broker.get_quote("SPY")
-print(q.last, q.bid, q.ask)
-
-exps  = broker.get_option_expirations("SPY")
-chain = broker.get_option_chain("SPY", exps[0])
-
-# paper order in the sandbox:
-res = broker.place_equity_order("SPY", side="buy", quantity=1, order_type="market")
-print(res.id, res.status)
+b = get_broker("tradier", environment="sandbox")   # or "production"
+print(b.get_quote("SPY"))                            # Quote(last, bid, ask, ...)
+b.get_bars("SPY", "15m", bars=100)                   # OHLCV DataFrame
+exps  = b.get_option_expirations("SPY")
+chain = b.get_option_chain("SPY", exps[0])           # [OptionContract(strike, delta, gamma, ...)]
+b.place_equity_order("SPY", side="buy", quantity=1, order_type="market")   # sandbox = paper
 ```
 
-Check `broker.capabilities` before calling something a broker can't do (e.g.
-futures on Tradier) — unsupported methods raise `NotSupportedError`.
+Check `b.capabilities` before calling something a broker can't do (e.g. futures
+on Tradier) — unsupported methods raise `NotSupportedError`.
 
-## Credentials
+## Sample code per broker
 
-Never commit real secrets. Copy the template and fill in the gitignored file:
-
-```bash
-cp brokers/tradier.env.example brokers/tradier.env   # then paste your tokens
-```
-
-`tradier.env` keys: `TRADIER_ENV` (sandbox|production), `TRADIER_SANDBOX_TOKEN`,
-`TRADIER_SANDBOX_ACCOUNT_ID`, `TRADIER_ACCESS_TOKEN`, `TRADIER_ACCOUNT_ID`.
-
-## Quick smoke test
+Each broker ships runnable examples (quote / option chain / bar history / gamma).
+For Tradier:
 
 ```bash
 cd broker_api
-python -m brokers.tradier --profile
-python -m brokers.tradier --quote SPY AAPL
-python -m brokers.tradier --chain SPY
+python -m brokers.tradier.examples.quote SPY AAPL
+python -m brokers.tradier.examples.option_chain SPY
+python -m brokers.tradier.examples.bars SPY 15m
+python -m brokers.tradier.examples.gamma SPY        # naive dealer GEX per strike
 ```
+
+## Credentials (public repo keeps values EMPTY)
+
+Copy the template to a gitignored file and fill in locally:
+
+```bash
+cp brokers/tradier/tradier.env.example brokers/tradier/tradier.env   # then paste tokens
+```
+`*.env` is gitignored; only `*.env.example` (empty) is committed.
+
+## `BrokerClient` (here) vs `BrokerRouter` (`home/MarketData.py`)
+
+These are **different layers**, easy to confuse:
+
+- **`BrokerRouter`** (in `tastydaytraders/home/MarketData.py`) is the **legacy,
+  data-only** router — it fails over between **Schwab and yfinance** for `fetch_bars`/
+  `fetch_quote`. It knows nothing about orders.
+- **`BrokerClient` + `get_broker()`** (this package) is the **go-forward, full**
+  abstraction — market data **and** trading, one class per broker.
+
+Not reworking `BrokerRouter` now. Longer term it can become a thin data-only view
+over `BrokerClient` (or a `get_broker(...).get_bars(...)` call), but that's a
+separate migration.
 
 ## Adding a new broker
 
-1. Create `brokers/<name>.py` with a class subclassing `BrokerClient`; set
-   `name`, `capabilities`, and implement the methods it supports.
-2. Add a `<name>.env.example` template.
-3. Register it in `factory.py`'s `_register_builtins()`.
+1. `brokers/<name>/client.py` with a class subclassing `BrokerClient`; set `name`,
+   `capabilities`, implement supported methods.
+2. `brokers/<name>/<name>.env.example` (empty) + `examples/`.
+3. Register in `factory.py`'s `_register_builtins()`.
 
-**Status / roadmap**
+**Status**
 
 | Broker | Status | Notes |
 |--------|--------|-------|
-| Tradier | ✅ done | Equities + options; sandbox paper + live; simplest auth (bearer token) |
-| TradeStation | ⏳ planned | OAuth2 (refresh token); **only broker with futures**; API key pending approval |
-| E*TRADE | ⏳ planned | OAuth 1.0a; equities only; tokens expire daily |
-| Schwab | ⏳ adapter | Wrap existing `schwab_broker/` (used in production — don't disturb) |
+| Tradier | ✅ done | Equities + options; sandbox paper + live; quotes, bars, chains, gamma, orders |
+| TradeStation | ⏳ pending | OAuth2; **only futures-capable**; API key pending approval |
+| E*TRADE | ⏳ planned | OAuth 1.0a; equities only; daily-expiring tokens |
+| Schwab | ⏳ adapter | Wrap existing private `home/schwab_broker/` (don't disturb prod) |
