@@ -138,6 +138,25 @@ class TradierClient:
     def get_account_balances(self):
         return self._get(f"/accounts/{self._require_account()}/balances").get("balances", {})
 
+    def get_buying_power(self):
+        """Normalized buying-power summary across cash / margin / pdt account
+        types. Tradier nests the tradeable figures under margin{}, pdt{}, or
+        cash{} depending on account_type, so surface them uniformly here."""
+        b = self.get_account_balances()
+        margin = b.get("margin") if isinstance(b.get("margin"), dict) else None
+        pdt = b.get("pdt") if isinstance(b.get("pdt"), dict) else None
+        cash = b.get("cash") if isinstance(b.get("cash"), dict) else None
+        src = margin or pdt or {}
+        return {
+            "account_type": b.get("account_type"),
+            "total_equity": b.get("total_equity"),
+            "total_cash": b.get("total_cash"),
+            "market_value": b.get("market_value"),
+            "stock_buying_power": src.get("stock_buying_power"),
+            "option_buying_power": src.get("option_buying_power"),
+            "cash_available": (cash or {}).get("cash_available"),
+        }
+
     def get_positions(self):
         node = self._get(f"/accounts/{self._require_account()}/positions").get("positions")
         if not node or node == "null":
